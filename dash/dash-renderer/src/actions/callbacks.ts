@@ -52,6 +52,13 @@ import {parsePMCId} from './patternMatching';
 import {replacePMC} from './patternMatching';
 import {loaded, loading} from './loading';
 import {getComponentLayout} from '../wrapper/wrapping';
+import {
+    createClientsideProfileResources,
+    createServerProfileResources,
+    createNoResponseProfileResources,
+    parseCallbackResponse,
+    buildProfileRecord
+} from '../utils/profileUtils';
 
 export const addBlockedCallbacks = createAction<IBlockedCallback[]>(
     CallbackActionType.AddBlocked
@@ -321,26 +328,18 @@ async function handleClientside(
     } finally {
         delete dc.callback_context;
 
-        // Setting server = client forces network = 0
-        const totalTime = Date.now() - requestTime;
-        const resources = {
-            __dash_server: totalTime,
-            __dash_client: totalTime,
-            __dash_upload: 0,
-            __dash_download: 0
-        };
-
         if (config.ui) {
-            dispatch(
-                updateResourceUsage({
-                    id: payload.output,
-                    usage: resources,
-                    status,
-                    result,
-                    inputs,
-                    state
-                })
+            const totalTime = Date.now() - requestTime;
+            const resources = createClientsideProfileResources(totalTime);
+            const profileRecord = buildProfileRecord(
+                payload.output,
+                status,
+                result,
+                inputs,
+                state,
+                resources
             );
+            dispatch(updateResourceUsage(profileRecord));
         }
     }
 
@@ -536,59 +535,33 @@ function handleServerside(
                 }
             }
 
-            function recordProfile(result: any) {
+            const dispatchServerProfile = (result: CallbackResponse) => {
                 if (config.ui) {
-                    // Callback profiling - only relevant if we're showing the debug ui
-                    const resources = {
-                        __dash_server: 0,
-                        __dash_client: Date.now() - requestTime,
-                        __dash_upload: body.length,
-                        __dash_download: Number(
-                            res.headers.get('Content-Length')
-                        )
-                    } as any;
-
-                    const timingHeaders =
-                        res.headers.get('Server-Timing') || '';
-
-                    timingHeaders.split(',').forEach((header: any) => {
-                        const name = header.split(';')[0];
-                        const dur = header.match(/;dur=[0-9.]+/);
-
-                        if (dur) {
-                            resources[name] = Number(dur[0].slice(5));
-                        }
-                    });
-
-                    dispatch(
-                        updateResourceUsage({
-                            id: payload.output,
-                            usage: resources,
-                            status,
-                            result,
-                            inputs: payload.inputs,
-                            state: payload.state
-                        })
+                    const resources = createServerProfileResources(
+                        requestTime,
+                        body.length,
+                        res.headers
                     );
+                    const profileRecord = buildProfileRecord(
+                        payload.output,
+                        status,
+                        result,
+                        payload.inputs,
+                        payload.state,
+                        resources
+                    );
+                    dispatch(updateResourceUsage(profileRecord));
                 }
-            }
+            };
 
             const finishLine = (data: CallbackResponseData) => {
-                const {multi, response} = data;
+                const {response} = data;
                 if (hooks.request_post) {
                     hooks.request_post(payload, response);
                 }
 
-                let result;
-                if (multi) {
-                    result = response as CallbackResponse;
-                } else {
-                    const {output} = payload;
-                    const id = output.substr(0, output.lastIndexOf('.'));
-                    result = {[id]: (response as CallbackResponse).props};
-                }
-
-                recordProfile(result);
+                const result = parseCallbackResponse(data, payload);
+                dispatchServerProfile(result);
                 resolve(result);
             };
 
@@ -655,7 +628,7 @@ function handleServerside(
                 });
             } else if (status === STATUS.PREVENT_UPDATE) {
                 completeJob();
-                recordProfile({});
+                dispatchServerProfile({});
                 resolve({});
             } else {
                 completeJob();
@@ -665,15 +638,16 @@ function handleServerside(
 
         const handleError = () => {
             if (config.ui) {
-                dispatch(
-                    updateResourceUsage({
-                        id: payload.output,
-                        status: STATUS.NO_RESPONSE,
-                        result: {},
-                        inputs: payload.inputs,
-                        state: payload.state
-                    })
+                const resources = createNoResponseProfileResources();
+                const profileRecord = buildProfileRecord(
+                    payload.output,
+                    STATUS.NO_RESPONSE,
+                    {},
+                    payload.inputs,
+                    payload.state,
+                    resources
                 );
+                dispatch(updateResourceUsage(profileRecord));
             }
             reject(new Error('Callback failed: the server did not respond.'));
         };

@@ -324,12 +324,67 @@ def insert_callback(
     return callback_id
 
 
+def _init_callback_response() -> dict:
+    """Initialize the callback response dict with base fields.
+
+    Response field boundaries:
+    - multi: Always True (for consistency; frontend uses parseCallbackResponse)
+    - response: Set later with {component_id: {prop: value}}
+    - sideUpdate: Set via _set_side_update (from set_props calls)
+    - dist: Set in _prepare_response (dynamic component imports)
+
+    Returns:
+        Dict with initial structure: {"multi": True}
+    """
+    return {"multi": True}
+
+
 def _set_side_update(ctx, response) -> bool:
+    """Set sideUpdate field in response from context.updated_props.
+
+    sideUpdate contains props updated via ctx.set_props() during callback.
+    This is separate from the main 'response' field which contains
+    the regular callback return values.
+
+    Args:
+        ctx: Callback context with updated_props attribute
+        response: The response dict to modify
+
+    Returns:
+        True if sideUpdate was added, False otherwise
+    """
     side_update = dict(ctx.updated_props)
     if len(side_update) > 0:
         response["sideUpdate"] = side_update
         return True
     return False
+
+
+def _set_callback_output(response, component_ids) -> None:
+    """Set the main 'response' field with callback output values.
+
+    The 'response' field contains the primary return values of the callback,
+    structured as {component_id: {property_name: value}}.
+    This is distinct from 'sideUpdate' which contains set_props() calls.
+
+    Args:
+        response: The response dict to modify
+        component_ids: Dict of {component_id: {prop: value}}
+    """
+    response["response"] = component_ids
+
+
+def _set_dist(response, dist) -> None:
+    """Set the 'dist' field for dynamically loaded component libraries.
+
+    The 'dist' field contains distribution information for component libraries
+    that were imported during callback execution (dynamic component loading).
+
+    Args:
+        response: The response dict to modify
+        dist: Distribution info from app.get_dist()
+    """
+    response["dist"] = dist
 
 
 def _initialize_context(args, kwargs, inputs_state_indices, has_output, insert_output):
@@ -534,7 +589,30 @@ def _prepare_response(
     callback_id,
     allow_dynamic_callbacks,
 ):
-    """Prepare the response object based on the callback output."""
+    """Prepare the response object based on the callback output.
+
+    This function populates the response dict with:
+    - 'response': Primary callback output values (via _set_callback_output)
+    - 'sideUpdate': Props from ctx.set_props() calls (via _set_side_update)
+    - 'dist': Dynamic component library info (via _set_dist)
+
+    The 'multi' field is pre-set by _init_callback_response().
+
+    Args:
+        output_value: The raw return value from the callback function
+        output_spec: List of output specifications
+        multi: Whether this is a multi-output callback
+        response: The response dict to populate (from _init_callback_response)
+        callback_ctx: Callback context with updated_props
+        app: The Dash app instance
+        original_packages: Component packages before callback execution
+        background: Whether this is a background callback
+        has_update: Whether there are any updates to apply
+        has_output: Whether this callback has outputs
+        output: Output grouping structure
+        callback_id: Unique identifier for this callback
+        allow_dynamic_callbacks: Whether dynamic component imports are allowed
+    """
     component_ids = collections.defaultdict(dict)
 
     if has_output:
@@ -591,8 +669,9 @@ def _prepare_response(
                 "You can set `_allow_dynamic_callbacks` to allow for development purpose only."
             )
         dist = app.get_dist(diff_packages)
-        response["dist"] = dist
-    return response.update({"response": component_ids})
+        _set_dist(response, dist)
+
+    _set_callback_output(response, component_ids)
 
 
 # pylint: disable=too-many-branches,too-many-statements
@@ -686,7 +765,7 @@ def register_callback(
                 args, kwargs, inputs_state_indices, has_output, insert_output
             )
 
-            response: dict = {"multi": True}  # type: ignore
+            response = _init_callback_response()
 
             jsonResponse = None
             try:
@@ -758,7 +837,7 @@ def register_callback(
                 args, kwargs, inputs_state_indices, has_output, insert_output
             )
 
-            response = {"multi": True}
+            response = _init_callback_response()
 
             try:
                 if background is not None:

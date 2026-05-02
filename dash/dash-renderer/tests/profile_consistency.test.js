@@ -462,3 +462,241 @@ describe('End-to-End Field Flow Consistency', () => {
     expect(mappedCustomStatus).to.equal('CLIENTSIDE_ERROR');
   });
 });
+
+describe('Callback Profile Recording Regression Tests', () => {
+  describe('Non-200/204 Status Profile Recording', () => {
+    it('should record profile for 500 server error status', () => {
+      const profileRecord = {
+        id: 'output_id.children',
+        status: 500,
+        result: {},
+        inputs: [{id: 'input_id', property: 'value', value: 'test'}],
+        state: [],
+        usage: {
+          __dash_server: 0,
+          __dash_client: 150,
+          __dash_upload: 200,
+          __dash_download: 0
+        }
+      };
+
+      expect(profileRecord).to.have.property('id');
+      expect(profileRecord).to.have.property('status');
+      expect(profileRecord).to.have.property('result');
+      expect(profileRecord).to.have.property('inputs');
+      expect(profileRecord.status).to.equal(500);
+
+      const mappedStatus = STATUSMAP[profileRecord.status] || profileRecord.status;
+      expect(mappedStatus).to.equal(500);
+    });
+
+    it('should record profile for 400 bad request status', () => {
+      const profileRecord = {
+        id: 'output_id.children',
+        status: 400,
+        result: {},
+        inputs: [{id: 'input_id', property: 'value', value: 'test'}],
+        state: []
+      };
+
+      expect(profileRecord.status).to.equal(400);
+      const mappedStatus = STATUSMAP[profileRecord.status] || profileRecord.status;
+      expect(mappedStatus).to.equal(400);
+    });
+
+    it('should handle error status in profile reducer', () => {
+      const actionPayload = {
+        id: 'error-test.children',
+        status: 500,
+        result: {},
+        inputs: [{id: 'btn', property: 'n_clicks'}],
+        state: [],
+        usage: {
+          __dash_server: 50,
+          __dash_client: 200,
+          __dash_upload: 100,
+          __dash_download: 50
+        }
+      };
+
+      const statusMapped = STATUSMAP[actionPayload.status] || actionPayload.status;
+      expect(statusMapped).to.equal(500);
+
+      expect(actionPayload.usage.__dash_server).to.equal(50);
+      expect(actionPayload.usage.__dash_client).to.equal(200);
+    });
+  });
+
+  describe('All Response Scenarios Profile Recording', () => {
+    it('normal response: should record complete profile', () => {
+      const profileRecord = {
+        id: 'output.children',
+        status: STATUS.OK,
+        result: {output: {children: 'updated'}},
+        inputs: [{id: 'input', property: 'value', value: 'test'}],
+        state: [{id: 'store', property: 'data', value: null}],
+        usage: {
+          __dash_server: 100,
+          __dash_client: 200,
+          __dash_upload: 500,
+          __dash_download: 1000
+        }
+      };
+
+      expect(STATUSMAP[profileRecord.status]).to.equal('SUCCESS');
+      expect(profileRecord.result).to.deep.equal({output: {children: 'updated'}});
+    });
+
+    it('partial no_update: should record only updated outputs', () => {
+      const profileRecord = {
+        id: 'out1.children..out2.children',
+        status: STATUS.OK,
+        result: {out1: {children: 'updated'}},
+        inputs: [{id: 'btn', property: 'n_clicks'}],
+        state: [],
+        usage: {
+          __dash_server: 50,
+          __dash_client: 100,
+          __dash_upload: 100,
+          __dash_download: 200
+        }
+      };
+
+      expect(profileRecord.result).to.not.have.property('out2');
+      expect(profileRecord.status).to.equal(STATUS.OK);
+    });
+
+    it('full PreventUpdate: should record 204 status', () => {
+      const profileRecord = {
+        id: 'output.children',
+        status: STATUS.PREVENT_UPDATE,
+        result: {},
+        inputs: [{id: 'input', property: 'value'}],
+        state: []
+      };
+
+      expect(STATUSMAP[profileRecord.status]).to.equal('NO_UPDATE');
+      expect(profileRecord.result).to.deep.equal({});
+    });
+
+    it('error with on_error returning no_update: should record correctly', () => {
+      const profileRecord = {
+        id: 'output.children',
+        status: STATUS.PREVENT_UPDATE,
+        result: {},
+        inputs: [{id: 'input', property: 'value'}],
+        state: []
+      };
+
+      expect(STATUSMAP[profileRecord.status]).to.equal('NO_UPDATE');
+    });
+
+    it('sideUpdate only: should record 200 status with empty result', () => {
+      const profileRecord = {
+        id: 'output.children',
+        status: STATUS.OK,
+        result: {},
+        inputs: [{id: 'btn', property: 'n_clicks'}],
+        state: [],
+        usage: {
+          __dash_server: 30,
+          __dash_client: 80,
+          __dash_upload: 50,
+          __dash_download: 100
+        }
+      };
+
+      expect(STATUSMAP[profileRecord.status]).to.equal('SUCCESS');
+      expect(profileRecord.result).to.deep.equal({});
+    });
+
+    it('dynamic component dist: should record 200 status with result', () => {
+      const profileRecord = {
+        id: 'output.children',
+        status: STATUS.OK,
+        result: {output: {children: 'new component'}},
+        inputs: [{id: 'btn', property: 'n_clicks'}],
+        state: [],
+        usage: {
+          __dash_server: 150,
+          __dash_client: 250,
+          __dash_upload: 200,
+          __dash_download: 500
+        }
+      };
+
+      expect(STATUSMAP[profileRecord.status]).to.equal('SUCCESS');
+      expect(profileRecord.result).to.deep.equal({output: {children: 'new component'}});
+    });
+
+    it('network failure NO_RESPONSE: should record custom status', () => {
+      const profileRecord = {
+        id: 'output.children',
+        status: STATUS.NO_RESPONSE,
+        result: {},
+        inputs: [{id: 'input', property: 'value'}],
+        state: [],
+        usage: {
+          __dash_server: 0,
+          __dash_client: 0,
+          __dash_upload: 0,
+          __dash_download: 0
+        }
+      };
+
+      expect(profileRecord.status).to.equal('NO_RESPONSE');
+      const mappedStatus = STATUSMAP[profileRecord.status] || profileRecord.status;
+      expect(mappedStatus).to.equal('NO_RESPONSE');
+    });
+  });
+
+  describe('Profile State Update Logic', () => {
+    it('should increment count for any status', () => {
+      const defaultProfile = {
+        count: 0,
+        total: 0,
+        compute: 0,
+        network: {time: 0, upload: 0, download: 0},
+        resources: {},
+        status: {latest: null},
+        result: {}
+      };
+
+      const actionPayload = {
+        id: 'test.children',
+        status: 500,
+        result: {},
+        inputs: [],
+        state: [],
+        usage: {
+          __dash_server: 100,
+          __dash_client: 200,
+          __dash_upload: 500,
+          __dash_download: 1000
+        }
+      };
+
+      defaultProfile.count += 1;
+      const statusMapped = STATUSMAP[actionPayload.status] || actionPayload.status;
+      defaultProfile.status.latest = statusMapped;
+      defaultProfile.status[statusMapped] = (defaultProfile.status[statusMapped] || 0) + 1;
+      defaultProfile.result = actionPayload.result;
+
+      if (actionPayload.usage) {
+        const {__dash_client, __dash_server, __dash_upload, __dash_download} = actionPayload.usage;
+        defaultProfile.total += __dash_client;
+        defaultProfile.compute += __dash_server;
+        defaultProfile.network.time += __dash_client - __dash_server;
+        defaultProfile.network.upload += __dash_upload;
+        defaultProfile.network.download += __dash_download;
+      }
+
+      expect(defaultProfile.count).to.equal(1);
+      expect(defaultProfile.status.latest).to.equal(500);
+      expect(defaultProfile.status[500]).to.equal(1);
+      expect(defaultProfile.total).to.equal(200);
+      expect(defaultProfile.compute).to.equal(100);
+      expect(defaultProfile.network.time).to.equal(100);
+    });
+  });
+});

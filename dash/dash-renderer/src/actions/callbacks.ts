@@ -632,6 +632,7 @@ function handleServerside(
                 resolve({});
             } else {
                 completeJob();
+                dispatchServerProfile({});
                 reject(res);
             }
         };

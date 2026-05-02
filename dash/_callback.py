@@ -654,7 +654,7 @@ def _prepare_response(
             )
 
     if not background:
-        has_update = _set_side_update(callback_ctx, response) or has_output
+        has_update = _set_side_update(callback_ctx, response) or has_update
 
     if not has_update:
         raise PreventUpdate

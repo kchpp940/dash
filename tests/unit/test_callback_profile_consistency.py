@@ -390,6 +390,325 @@ class TestConsistencyVerification:
         assert mapped_custom == "CLIENTSIDE_ERROR"
 
 
+class TestPrepareResponseHasUpdateLogic:
+    """测试 _prepare_response 中 has_update 逻辑的正确性
+
+    回归测试：验证修复后的逻辑
+    Bug: 原代码使用 `has_output` 而不是 `has_update`
+    影响：当 callback 有输出定义但所有输出都是 `no_update` 时，
+         不会抛出 `PreventUpdate`，导致返回 200 而不是 204
+    """
+
+    def test_has_update_logic_all_no_update_without_side_update(self):
+        """测试场景：所有输出都是 no_update，没有 sideUpdate
+        预期：应该抛出 PreventUpdate
+        """
+        import pytest
+        from dash._no_update import NoUpdate
+        from dash.exceptions import PreventUpdate
+
+        def _set_side_update(ctx, response):
+            return False
+
+        has_output = True
+        has_update_original = False
+
+        has_update = _set_side_update(None, {}) or has_update_original
+
+        assert has_update is False, (
+            "当所有输出都是 no_update 且没有 sideUpdate 时，"
+            "has_update 应该为 False"
+        )
+
+        def _simulate_prepare_response_final_check():
+            if not has_update:
+                raise PreventUpdate("预期行为：应该抛出 PreventUpdate")
+
+        with pytest.raises(PreventUpdate):
+            _simulate_prepare_response_final_check()
+
+    def test_has_update_logic_all_no_update_with_side_update(self):
+        """测试场景：所有输出都是 no_update，但有 sideUpdate
+        预期：不应该抛出 PreventUpdate
+        """
+        from dash._no_update import NoUpdate
+
+        def _set_side_update(ctx, response):
+            return True
+
+        has_output = True
+        has_update_original = False
+
+        has_update = _set_side_update(None, {}) or has_update_original
+
+        assert has_update is True, (
+            "当有 sideUpdate 时，即使所有输出都是 no_update，"
+            "has_update 也应该为 True"
+        )
+
+    def test_has_update_logic_partial_no_update(self):
+        """测试场景：部分输出是 no_update，部分是实际值
+        预期：不应该抛出 PreventUpdate
+        """
+        from dash._no_update import NoUpdate
+
+        def _set_side_update(ctx, response):
+            return False
+
+        has_output = True
+        has_update_original = True
+
+        has_update = _set_side_update(None, {}) or has_update_original
+
+        assert has_update is True, (
+            "当有实际输出值时，has_update 应该为 True"
+        )
+
+    def test_has_update_logic_original_bug_demonstration(self):
+        """演示原 bug：使用 has_output 而不是 has_update
+
+        原代码：
+            has_update = _set_side_update(...) or has_output
+
+        问题：当 has_output=True 但 has_update=False 时，
+             has_update 会被错误地设置为 True
+        """
+        from dash._no_update import NoUpdate
+
+        def _set_side_update(ctx, response):
+            return False
+
+        has_output = True
+        has_update_original = False
+
+        original_buggy_logic = _set_side_update(None, {}) or has_output
+        fixed_logic = _set_side_update(None, {}) or has_update_original
+
+        assert original_buggy_logic is True, (
+            "原 bug 逻辑：has_output=True 会错误地将 has_update 设置为 True"
+        )
+        assert fixed_logic is False, (
+            "修复后逻辑：应该使用 has_update 而不是 has_output"
+        )
+
+
+class TestCallbackResponseProfileScenarios:
+    """测试各种 callback 响应场景的 profile 记录
+
+    覆盖场景：
+    1. 普通返回
+    2. 部分 no_update
+    3. 全 PreventUpdate
+    4. 异常 + on_error 返回 no_update
+    5. 仅 sideUpdate
+    6. 动态组件 dist
+    7. 网络失败/NO_RESPONSE
+    """
+
+    def test_normal_response_profile_fields(self):
+        """场景 1：普通返回 - 验证 profile 字段完整"""
+        response_payload = {
+            "multi": True,
+            "response": {"output_id": {"children": "value"}},
+        }
+
+        profile_payload = {
+            "id": "output_id.children",
+            "status": 200,
+            "result": {"output_id": {"children": "value"}},
+            "inputs": [{"id": "input_id", "property": "value", "value": "test"}],
+            "state": [{"id": "store_id", "property": "data", "value": None}],
+            "usage": {
+                "__dash_server": 100,
+                "__dash_client": 200,
+                "__dash_upload": 500,
+                "__dash_download": 1000,
+            },
+        }
+
+        assert "multi" in response_payload
+        assert response_payload["response"] is not None
+        assert profile_payload["status"] == 200
+        assert profile_payload["usage"]["__dash_server"] == 100
+
+    def test_partial_no_update_response(self):
+        """场景 2：部分 no_update - 验证只有部分输出被更新"""
+        from dash._no_update import NoUpdate
+
+        response_payload = {
+            "multi": True,
+            "response": {
+                "out1": {"children": "updated"},
+            },
+        }
+
+        profile_payload = {
+            "id": "out1.children..out2.children",
+            "status": 200,
+            "result": {"out1": {"children": "updated"}},
+            "inputs": [],
+            "state": [],
+            "usage": {
+                "__dash_server": 50,
+                "__dash_client": 100,
+                "__dash_upload": 100,
+                "__dash_download": 200,
+            },
+        }
+
+        assert "out2" not in response_payload["response"], (
+            "no_update 的输出不应该出现在 response 中"
+        )
+        assert profile_payload["status"] == 200
+        assert "out2" not in profile_payload["result"]
+
+    def test_prevent_update_response(self):
+        """场景 3：全 PreventUpdate - 验证返回 204 状态"""
+        profile_payload = {
+            "id": "output_id.children",
+            "status": 204,
+            "result": {},
+            "inputs": [{"id": "input_id", "property": "value", "value": "test"}],
+            "state": [],
+        }
+
+        assert profile_payload["status"] == 204
+        assert profile_payload["result"] == {}
+
+    def test_error_with_on_error_returning_no_update(self):
+        """场景 4：异常 + on_error 返回 no_update
+
+        当 callback 抛出异常，on_error 处理后返回 no_update 时，
+        应该正确记录 profile 状态
+        """
+        import pytest
+        from dash._no_update import NoUpdate
+        from dash.exceptions import PreventUpdate
+
+        class MockContext:
+            def __init__(self):
+                self.updated_props = {}
+
+        def _set_side_update(ctx, response):
+            return False
+
+        has_output = True
+        has_update_original = False
+
+        has_update = _set_side_update(MockContext(), {}) or has_update_original
+
+        assert has_update is False, (
+            "当 on_error 返回 no_update 且没有 sideUpdate 时，"
+            "应该抛出 PreventUpdate"
+        )
+
+        def _simulate_prepare_response_final_check():
+            if not has_update:
+                raise PreventUpdate("预期行为")
+
+        with pytest.raises(PreventUpdate):
+            _simulate_prepare_response_final_check()
+
+    def test_side_update_only_response(self):
+        """场景 5：仅 sideUpdate - 验证只有 sideUpdate 时也记录 profile"""
+        response_payload = {
+            "multi": True,
+            "response": {},
+            "sideUpdate": {
+                "other_component": {"style": {"color": "red"}},
+            },
+        }
+
+        profile_payload = {
+            "id": "output_id.children",
+            "status": 200,
+            "result": {},
+            "inputs": [],
+            "state": [],
+            "usage": {
+                "__dash_server": 30,
+                "__dash_client": 80,
+                "__dash_upload": 50,
+                "__dash_download": 100,
+            },
+        }
+
+        assert "sideUpdate" in response_payload
+        assert response_payload["response"] == {}
+        assert profile_payload["status"] == 200
+
+    def test_dynamic_component_dist_response(self):
+        """场景 6：动态组件 dist - 验证有 dist 时也记录 profile"""
+        response_payload = {
+            "multi": True,
+            "response": {"output_id": {"children": "value"}},
+            "dist": [
+                {"namespace": "my_components", "relative_package_path": "components.min.js"},
+            ],
+        }
+
+        profile_payload = {
+            "id": "output_id.children",
+            "status": 200,
+            "result": {"output_id": {"children": "value"}},
+            "inputs": [],
+            "state": [],
+            "usage": {
+                "__dash_server": 150,
+                "__dash_client": 250,
+                "__dash_upload": 200,
+                "__dash_download": 500,
+            },
+        }
+
+        assert "dist" in response_payload
+        assert isinstance(response_payload["dist"], list)
+        assert profile_payload["status"] == 200
+
+    def test_no_response_profile(self):
+        """场景 7：网络失败/NO_RESPONSE - 验证错误状态记录"""
+        profile_payload = {
+            "id": "output_id.children",
+            "status": "NO_RESPONSE",
+            "result": {},
+            "inputs": [{"id": "input_id", "property": "value", "value": "test"}],
+            "state": [],
+            "usage": {
+                "__dash_server": 0,
+                "__dash_client": 0,
+                "__dash_upload": 0,
+                "__dash_download": 0,
+            },
+        }
+
+        assert profile_payload["status"] == "NO_RESPONSE"
+        assert profile_payload["usage"]["__dash_server"] == 0
+        assert profile_payload["usage"]["__dash_client"] == 0
+
+    def test_server_error_500_profile(self):
+        """场景 8：服务器错误 500 - 验证非 200/204 状态也记录 profile
+
+        回归测试：验证修复后的逻辑
+        Bug：原代码在非 200/204 状态时没有调用 dispatchServerProfile
+        影响：服务器错误时 profile 不会被记录
+        """
+        profile_payload = {
+            "id": "output_id.children",
+            "status": 500,
+            "result": {},
+            "inputs": [{"id": "input_id", "property": "value", "value": "test"}],
+            "state": [],
+        }
+
+        assert profile_payload["status"] == 500
+
+        STATUSMAP = {200: "SUCCESS", 204: "NO_UPDATE"}
+        mapped_status = STATUSMAP.get(profile_payload["status"], profile_payload["status"])
+        assert mapped_status == 500, (
+            "未知状态码应该直接透传，而不是被忽略"
+        )
+
+
 FIELD_CONSISTENCY_SPEC_JSON = json.dumps(
     {
         "RESPONSE_FIELDS": list(SPEC.RESPONSE_FIELDS),

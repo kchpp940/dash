@@ -1,6 +1,7 @@
 import collections
 import hashlib
 import inspect
+import time
 from functools import wraps
 
 from typing import Callable, Optional, Any, List, Tuple, Union, Dict
@@ -42,6 +43,7 @@ from . import _validate
 from .background_callback.managers import BaseBackgroundCallbackManager
 from ._callback_context import context_value
 from ._no_update import NoUpdate
+from ._callback_profiler import callback_profiler
 
 
 async def _async_invoke_callback(
@@ -688,6 +690,25 @@ def register_callback(
 
             response: dict = {"multi": True}  # type: ignore
 
+            start_time = time.time() if callback_profiler.enabled else None
+            output_value = None
+            exception_raised = None
+
+            def _record_execution(result=None, exc=None, output_data=None):
+                """Record callback execution data if profiler is enabled."""
+                if callback_profiler.enabled and start_time is not None:
+                    inputs_data = getattr(callback_ctx, "inputs_list", [])
+                    state_data = getattr(callback_ctx, "states_list", [])
+                    callback_profiler.record_execution(
+                        callback_id=callback_id,
+                        start_time=start_time,
+                        inputs=inputs_data,
+                        state=state_data,
+                        result=result,
+                        exception=exc,
+                        output_value=output_data,
+                    )
+
             jsonResponse = None
             try:
                 if background is not None:
@@ -709,14 +730,17 @@ def register_callback(
                         return output_value
                 else:
                     output_value = _invoke_callback(func, *func_args, **func_kwargs)  # type: ignore[reportArgumentType]
-            except PreventUpdate:
+            except PreventUpdate as pu_exc:
+                _record_execution(exc=pu_exc)
                 raise
             except Exception as err:  # pylint: disable=broad-exception-caught
+                exception_raised = err
                 if error_handler:
                     output_value = error_handler(err)
                     if output_value is None and output_spec:
                         output_value = NoUpdate()
                 else:
+                    _record_execution(exc=err)
                     raise err
 
             _prepare_response(
@@ -734,6 +758,15 @@ def register_callback(
                 callback_id,
                 allow_dynamic_callbacks,
             )
+
+            output_data = response.get("response") if "response" in response else None
+            _record_execution(result=output_value, exc=exception_raised, output_data=output_data)
+
+            if callback_profiler.enabled:
+                latest_record = callback_profiler.get_latest_execution(callback_id)
+                if latest_record:
+                    response["_profiler"] = latest_record.to_dict()
+
             try:
                 jsonResponse = to_json(response)
             except TypeError:
@@ -760,6 +793,25 @@ def register_callback(
 
             response = {"multi": True}
 
+            start_time = time.time() if callback_profiler.enabled else None
+            output_value = None
+            exception_raised = None
+
+            def _record_execution(result=None, exc=None, output_data=None):
+                """Record callback execution data if profiler is enabled."""
+                if callback_profiler.enabled and start_time is not None:
+                    inputs_data = getattr(callback_ctx, "inputs_list", [])
+                    state_data = getattr(callback_ctx, "states_list", [])
+                    callback_profiler.record_execution(
+                        callback_id=callback_id,
+                        start_time=start_time,
+                        inputs=inputs_data,
+                        state=state_data,
+                        result=result,
+                        exception=exc,
+                        output_value=output_data,
+                    )
+
             try:
                 if background is not None:
                     if not flask.request.args.get("cacheKey"):
@@ -781,14 +833,17 @@ def register_callback(
                     output_value = await _async_invoke_callback(
                         func, *func_args, **func_kwargs
                     )
-            except PreventUpdate:
+            except PreventUpdate as pu_exc:
+                _record_execution(exc=pu_exc)
                 raise
             except Exception as err:  # pylint: disable=broad-exception-caught
+                exception_raised = err
                 if error_handler:
                     output_value = error_handler(err)
                     if output_value is None and output_spec:
                         output_value = NoUpdate()
                 else:
+                    _record_execution(exc=err)
                     raise err
 
             _prepare_response(
@@ -806,6 +861,15 @@ def register_callback(
                 callback_id,
                 allow_dynamic_callbacks,
             )
+
+            output_data = response.get("response") if "response" in response else None
+            _record_execution(result=output_value, exc=exception_raised, output_data=output_data)
+
+            if callback_profiler.enabled:
+                latest_record = callback_profiler.get_latest_execution(callback_id)
+                if latest_record:
+                    response["_profiler"] = latest_record.to_dict()
+
             try:
                 jsonResponse = to_json(response)
             except TypeError:

@@ -536,7 +536,7 @@ function handleServerside(
                 }
             }
 
-            function recordProfile(result: any) {
+            function recordProfile(result: any, profiler?: any) {
                 if (config.ui) {
                     // Callback profiling - only relevant if we're showing the debug ui
                     const resources = {
@@ -567,7 +567,8 @@ function handleServerside(
                             status,
                             result,
                             inputs: payload.inputs,
-                            state: payload.state
+                            state: payload.state,
+                            profiler
                         })
                     );
                 }
@@ -588,7 +589,7 @@ function handleServerside(
                     result = {[id]: (response as CallbackResponse).props};
                 }
 
-                recordProfile(result);
+                recordProfile(result, (data as any)._profiler);
                 resolve(result);
             };
 
@@ -659,7 +660,19 @@ function handleServerside(
                 resolve({});
             } else {
                 completeJob();
-                reject(res);
+                res.text().then((errorText: string) => {
+                    let errorResult: any = {};
+                    try {
+                        errorResult = JSON.parse(errorText);
+                    } catch {
+                        errorResult = {message: errorText};
+                    }
+                    recordProfile(errorResult);
+                    reject(res);
+                }).catch(() => {
+                    recordProfile({});
+                    reject(res);
+                });
             }
         };
 

@@ -68,6 +68,7 @@ from . import _dash_renderer
 from . import _validate
 from . import _watch
 from . import _get_app
+from ._callback_profiler import callback_profiler
 
 from ._get_app import with_app_context, with_app_context_async, with_app_context_factory
 from ._grouping import map_grouping, grouping_len, update_args_group
@@ -1992,6 +1993,7 @@ class Dash(ObsoleteChecker):
             "silence_routes_logging",
             "prune_errors",
             "validate_callbacks",
+            "profiler",
         ):
             dev_tools[attr] = get_combined_config(
                 attr, kwargs.get(attr, None), default=debug
@@ -2001,6 +2003,7 @@ class Dash(ObsoleteChecker):
             ("hot_reload_interval", float, 3),
             ("hot_reload_watch_interval", float, 0.5),
             ("hot_reload_max_retry", int, 8),
+            ("profiler_max_history", int, 50),
         ):
             dev_tools[attr] = _type(
                 get_combined_config(attr, kwargs.get(attr, None), default=default)
@@ -2028,6 +2031,8 @@ class Dash(ObsoleteChecker):
         dev_tools_disable_version_check: Optional[bool] = None,
         dev_tools_prune_errors: Optional[bool] = None,
         dev_tools_validate_callbacks: Optional[bool] = None,
+        dev_tools_profiler: Optional[bool] = None,
+        dev_tools_profiler_max_history: Optional[int] = None,
     ) -> bool:
         """Activate the dev tools, called by `run`. If your application
         is served by wsgi and you want to activate the dev tools, you can call
@@ -2050,6 +2055,8 @@ class Dash(ObsoleteChecker):
             - DASH_DISABLE_VERSION_CHECK
             - DASH_PRUNE_ERRORS
             - DASH_VALIDATE_CALLBACKS
+            - DASH_PROFILER
+            - DASH_PROFILER_MAX_HISTORY
 
         :param debug: Enable/disable all the dev tools unless overridden by the
             arguments or environment variables. Default is ``True`` when
@@ -2109,6 +2116,17 @@ class Dash(ObsoleteChecker):
             dependencies and raise an error if any are found. env: ``DASH_VALIDATE_CALLBACKS``
         :type dev_tools_validate_callbacks: bool
 
+        :param dev_tools_profiler: Enable callback execution profiler. When enabled,
+            Dash will record execution time, inputs, outputs, and exception status
+            for each callback. This data is available in the DevTools panel.
+            env: ``DASH_PROFILER``
+        :type dev_tools_profiler: bool
+
+        :param dev_tools_profiler_max_history: Maximum number of execution records
+            to keep per callback. Default 50.
+            env: ``DASH_PROFILER_MAX_HISTORY``
+        :type dev_tools_profiler_max_history: int
+
         :return: debug
         """
         if debug is None:
@@ -2127,6 +2145,8 @@ class Dash(ObsoleteChecker):
             disable_version_check=dev_tools_disable_version_check,
             prune_errors=dev_tools_prune_errors,
             validate_callbacks=dev_tools_validate_callbacks,
+            profiler=dev_tools_profiler,
+            profiler_max_history=dev_tools_profiler_max_history,
         )
 
         if dev_tools.silence_routes_logging:
@@ -2273,6 +2293,9 @@ class Dash(ObsoleteChecker):
                 "WARNING: dev bundles requested with serve_locally=False.\n"
                 "This is not supported, switching to serve_locally=True"
             )
+
+        if dev_tools.profiler:
+            callback_profiler.enable(max_history=dev_tools.profiler_max_history)
 
         return debug
 

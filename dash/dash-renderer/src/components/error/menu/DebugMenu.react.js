@@ -11,8 +11,10 @@ import ErrorIcon from '../icons/ErrorIcon.svg';
 import GraphIcon from '../icons/GraphIcon.svg';
 import OffIcon from '../icons/OffIcon.svg';
 import Expand from '../icons/Expand.svg';
+import DebugIcon from '../icons/DebugIcon.svg';
 import {VersionInfo} from './VersionInfo.react';
 import {CallbackGraphContainer} from '../CallbackGraph/CallbackGraphContainer.react';
+import {CallbackProfilerContainer} from '../CallbackProfiler/CallbackProfilerContainer.react';
 import {FrontEndErrorContainer} from '../FrontEnd/FrontEndErrorContainer.react';
 import ExternalWrapper from '../../../wrapper/ExternalWrapper';
 import PlotlyCloud from './PlotlyCloud';
@@ -37,6 +39,7 @@ const MenuContent = ({
     toggleErrors,
     errCount,
     toggleCallbackGraph,
+    toggleCallbackProfiler,
     config
 }) => {
     const ready = useSelector(state => state.appLifecycle === 'HYDRATED');
@@ -117,6 +120,23 @@ const MenuContent = ({
                 />
                 Callbacks
             </button>
+            <button
+                onClick={toggleCallbackProfiler}
+                className={
+                    (popup == 'callbackProfiler'
+                        ? 'dash-debug-menu__button--selected'
+                        : '') + ' dash-debug-menu__button'
+                }
+                id='dash-debug-menu__callback-profiler-button'
+            >
+                <ClockIcon
+                    className='dash-debug-menu__icon'
+                    width={16}
+                    height={16}
+                    fill='currentColor'
+                />
+                Profiler
+            </button>
             <div className='dash-debug-menu__divider' />
             <VersionInfo config={config} />
             <div className='dash-debug-menu__divider' />
@@ -156,6 +176,10 @@ const Debug = ({error, hotReload, config, children}) => {
         setPopup(popup == 'callbackGraph' ? null : 'callbackGraph');
     };
 
+    const toggleCallbackProfiler = () => {
+        setPopup(popup == 'callbackProfiler' ? null : 'callbackProfiler');
+    };
+
     const toggleCollapsed = () => {
         setCollapsed(!collapsed);
         try {
@@ -176,6 +200,7 @@ const Debug = ({error, hotReload, config, children}) => {
     const popupContent = (
         <div className='dash-debug-menu__popup'>
             {popup == 'callbackGraph' ? <CallbackGraphContainer /> : undefined}
+            {popup == 'callbackProfiler' ? <CallbackProfilerContainer /> : undefined}
             {popup == 'errors' && errCount > 0 ? (
                 <FrontEndErrorContainer
                     clickHandler={toggleErrors}
@@ -192,6 +217,7 @@ const Debug = ({error, hotReload, config, children}) => {
             errCount={errCount}
             toggleErrors={toggleErrors}
             toggleCallbackGraph={toggleCallbackGraph}
+            toggleCallbackProfiler={toggleCallbackProfiler}
             config={config}
             hotReload={hotReload}
             connected={connected}
